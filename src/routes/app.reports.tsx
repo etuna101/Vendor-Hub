@@ -24,7 +24,7 @@ function Reports() {
     queryFn: async () => {
       const [sales, expenses, products, losses] = await Promise.all([
         offlineList<any>("sales", async () => {
-          const { data, error } = await supabase.from("sales").select("id, user_id, date, product_name_snapshot, quantity, unit_price, total, is_credit").gte("date", from.toISOString()).lte("date", to.toISOString()).order("date");
+          const { data, error } = await (supabase.from("sales") as any).select("id, user_id, date, product_name_snapshot, quantity, unit_price, total, is_credit, sale_items(product_name_snapshot,quantity,unit_price,total)").gte("date", from.toISOString()).lte("date", to.toISOString()).order("date");
           if (error) throw error;
           return data ?? [];
         }, (row) => new Date(row.date).getTime() >= from.getTime() && new Date(row.date).getTime() <= to.getTime()),
@@ -44,14 +44,18 @@ function Reports() {
           return data ?? [];
         }, (row) => row.change_type === "loss" && new Date(row.date).getTime() >= from.getTime() && new Date(row.date).getTime() <= to.getTime()),
       ]);
+      const saleCount = sales.length;
+      const itemizedSales = sales.flatMap((sale: any) => sale.sale_items?.length
+        ? sale.sale_items.map((line: any, index: number) => ({ ...sale, id: `${sale.id}-${index}`, ...line }))
+        : [sale]);
       const lossRows = losses as any[];
-      const salesTotal = sales.reduce((s, r) => s + Number(r.total), 0);
+      const salesTotal = itemizedSales.reduce((s: number, r: any) => s + Number(r.total), 0);
       const expenseTotal = expenses.reduce((s, r) => s + Number(r.amount), 0);
       const stockValue = products.reduce((s, p) => s + Number(p.current_stock) * Number(p.cost_price), 0);
       const lowCount = products.filter((p) => Number(p.current_stock) <= Number(p.low_stock_threshold)).length;
       const wasteTotal = lossRows.reduce((s, r) => s + Math.abs(Number(r.value ?? 0)), 0);
       const wastePct = salesTotal > 0 ? (wasteTotal / salesTotal) * 100 : 0;
-      return { sales, expenses, products, losses: lossRows, salesTotal, expenseTotal, stockValue, lowCount, wasteTotal, wastePct, profit: salesTotal - expenseTotal - wasteTotal };
+      return { sales: itemizedSales, saleCount, expenses, products, losses: lossRows, salesTotal, expenseTotal, stockValue, lowCount, wasteTotal, wastePct, profit: salesTotal - expenseTotal - wasteTotal };
     },
   });
 
@@ -68,7 +72,7 @@ function Reports() {
         onPDF={() => downloadPDF(`${t("salesSummary")} — ${periodLabel}`, [["Date", "Product", "Qty", "Unit", "Total"]], (data?.sales ?? []).map((s: any) => [new Date(s.date).toLocaleDateString(), s.product_name_snapshot, String(s.quantity), formatKsh(Number(s.unit_price)), formatKsh(Number(s.total))]), `${t("totalSales")}: ${formatKsh(data?.salesTotal ?? 0)}`)}
       >
         <BigLine label={t("totalSales")} value={formatKsh(data?.salesTotal ?? 0)} />
-        <SmallLine label={`${t("sales")} count`} value={String((data?.sales ?? []).length)} />
+        <SmallLine label={`${t("sales")} count`} value={String(data?.saleCount ?? 0)} />
       </Section>
 
       <Section

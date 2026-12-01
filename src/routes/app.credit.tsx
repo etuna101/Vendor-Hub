@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
@@ -114,12 +114,25 @@ function CreditScreen() {
       });
     },
   });
+  const { data: profiles = [] } = useQuery<any[]>({
+    queryKey: ["credit-profiles"],
+    queryFn: async () => {
+      const { error: refreshError } = await supabase.rpc("refresh_my_credit_profiles" as any);
+      if (refreshError) throw refreshError;
+      const { data, error } = await supabase.from("customer_credit_profiles" as any)
+        .select("customer_id,score,category,credit_limit,outstanding,overdue_amount,is_new,score_breakdown,customers(name)");
+      if (error) throw error;
+      return data ?? [];
+    },
+  });
 
   const owing = rows.filter((r) => !r.credit_paid && r.balance > 0);
   const cleared = rows.filter((r) => r.credit_paid || r.balance === 0);
   const outstanding = owing.reduce((s, r) => s + r.balance, 0);
   const overdueCount = owing.filter((r) => r.overdue).length;
   const customersOwing = new Set(owing.map((r) => r.customer_id ?? r.id)).size;
+  const scoreCounts = { Green: profiles.filter((p) => p.category === "Green").length, Yellow: profiles.filter((p) => p.category === "Yellow").length, Red: profiles.filter((p) => p.category === "Red").length };
+  const overdueCustomers = profiles.filter((p) => Number(p.overdue_amount) > 0);
 
   const visible = useMemo(() => {
     const base = tab === "owing" ? owing : tab === "cleared" ? cleared : rows;
@@ -152,6 +165,20 @@ function CreditScreen() {
   return (
     <div className="flex flex-col gap-4">
       <h1 className="text-2xl font-extrabold">{t("credit")}</h1>
+
+      <section className="grid grid-cols-3 gap-2" aria-label={lang === "en" ? "Customer risk categories" : "Viwango vya hatari kwa wateja"}>
+        {(["Green", "Yellow", "Red"] as const).map((category) => <div key={category} className={`card-soft p-3 text-center ${category === "Green" ? "border-green-600" : category === "Yellow" ? "border-yellow-600" : "border-red-600"}`}>
+          <div className="text-xs font-bold">{category === "Green" ? (lang === "en" ? "Low risk" : "Hatari ndogo") : category === "Yellow" ? (lang === "en" ? "Medium risk" : "Hatari ya kati") : (lang === "en" ? "High risk" : "Hatari kubwa")}</div>
+          <div className="text-2xl font-extrabold">{scoreCounts[category]}</div>
+        </div>)}
+      </section>
+      {overdueCustomers.length > 0 && <section className="card-soft p-4">
+        <h2 className="mb-2 font-bold">{lang === "en" ? "Customers with overdue balances" : "Wateja wenye madeni yaliyochelewa"}</h2>
+        <div className="grid gap-2">{overdueCustomers.map((p: any) => <div key={p.customer_id} className="flex items-center justify-between gap-3 rounded-xl bg-danger/10 p-3">
+          <Link to="/app/credit/$customerId" params={{ customerId: p.customer_id }} className="font-semibold hover:text-primary focus-visible:outline focus-visible:outline-2">{p.customers?.name ?? (lang === "en" ? "Customer" : "Mteja")}</Link><span className="font-bold">{formatKsh(Number(p.overdue_amount))}</span>
+        </div>)}</div>
+      </section>}
+      <CreditSettings />
 
       {/* Summary dashboard card */}
       <section className="card-soft overflow-hidden bg-foreground p-5 text-background">
@@ -248,10 +275,7 @@ function CreditScreen() {
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-bold">
-                        {s.customers?.name ??
-                          (lang === "en" ? "Unknown customer" : "Mteja hajulikani")}
-                      </span>
+                      {s.customer_id ? <Link to="/app/credit/$customerId" params={{ customerId: s.customer_id }} className="font-bold hover:text-primary focus-visible:outline focus-visible:outline-2">{s.customers?.name ?? (lang === "en" ? "Unknown customer" : "Mteja hajulikani")}</Link> : <span className="font-bold">{lang === "en" ? "Unknown customer" : "Mteja hajulikani"}</span>}
                       {badge && (
                         <span
                           className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-bold ${
@@ -360,6 +384,52 @@ function CreditScreen() {
       {remindFor && <ReminderDialog row={remindFor} onClose={() => setRemindFor(null)} />}
     </div>
   );
+}
+
+function CreditSettings() {
+  const { lang } = useI18n();
+  const qc = useQueryClient();
+  const [values, setValues] = useState<any>(null);
+  const [saving, setSaving] = useState(false);
+  const { data: loaded, isLoading } = useQuery({
+    queryKey: ["credit-settings"],
+    queryFn: async () => {
+      const { data: auth } = await supabase.auth.getUser();
+      if (!auth.user) throw new Error("Sign in required");
+      const { data, error } = await supabase.from("credit_settings" as any).select("*").eq("vendor_id", auth.user.id).maybeSingle();
+      if (error) throw error;
+      const defaults = { repayment_weight: 40, timeliness_weight: 25, relationship_weight: 15, frequency_weight: 10, exposure_weight: 10, green_threshold: 70, yellow_threshold: 40, green_multiplier: 3, yellow_multiplier: 1.5, red_multiplier: 0, grace_days: 7, starter_limit: 300, max_limit: 5000 };
+      return { ...defaults, ...((data ?? {}) as Record<string, unknown>) };
+    },
+  });
+  useEffect(() => { if (loaded) setValues((current: any) => current ?? loaded); }, [loaded]);
+  if (!values || isLoading) return null;
+  const weightsSum = ["repayment_weight", "timeliness_weight", "relationship_weight", "frequency_weight", "exposure_weight"].reduce((sum, k) => sum + Number(values[k]), 0);
+  const save = async () => {
+    if (weightsSum !== 100 || Number(values.green_threshold) <= Number(values.yellow_threshold) || Number(values.max_limit) < Number(values.starter_limit)) return;
+    setSaving(true);
+    try {
+      const { data: auth } = await supabase.auth.getUser();
+      if (!auth.user) throw new Error("Sign in required");
+      const { error } = await supabase.from("credit_settings" as any).upsert({ ...values, vendor_id: auth.user.id, updated_at: new Date().toISOString() });
+      if (error) throw error;
+      await qc.invalidateQueries({ queryKey: ["credit-settings"] });
+      toast.success(lang === "en" ? "Credit settings saved" : "Mipangilio ya deni imehifadhiwa");
+    } catch (error) { toast.error(error instanceof Error ? error.message : "Could not save settings"); }
+    finally { setSaving(false); }
+  };
+  const fields = [
+    ["repayment_weight", lang === "en" ? "Repayment points" : "Alama za malipo"], ["timeliness_weight", lang === "en" ? "Timeliness points" : "Alama za wakati"],
+    ["relationship_weight", lang === "en" ? "Relationship points" : "Alama za muda wa uhusiano"], ["frequency_weight", lang === "en" ? "Purchase frequency points" : "Alama za idadi ya manunuzi"], ["exposure_weight", lang === "en" ? "Exposure points" : "Alama za deni lililopo"],
+    ["green_multiplier", lang === "en" ? "Green limit multiplier" : "Kizidishi cha kikomo kijani"], ["yellow_multiplier", lang === "en" ? "Yellow limit multiplier" : "Kizidishi cha kikomo njano"], ["red_multiplier", lang === "en" ? "Red limit multiplier" : "Kizidishi cha kikomo nyekundu"],
+    ["green_threshold", lang === "en" ? "Green score from" : "Alama ya chini ya kijani"], ["yellow_threshold", lang === "en" ? "Yellow score from" : "Alama ya chini ya njano"],
+    ["grace_days", lang === "en" ? "Grace days" : "Siku za nyongeza"], ["starter_limit", lang === "en" ? "Starter limit (KES)" : "Kikomo cha kuanzia (KES)"], ["max_limit", lang === "en" ? "Maximum limit (KES)" : "Kikomo cha juu (KES)"],
+  ] as const;
+  return <details className="card-soft p-4"><summary className="cursor-pointer font-bold">{lang === "en" ? "Credit scoring settings" : "Mipangilio ya alama za deni"}</summary>
+    <div className="mt-3 grid gap-3 sm:grid-cols-2">{fields.map(([key, label]) => <label key={key} className="flex flex-col gap-1 text-sm font-semibold">{label}<input type="number" min="0" step={key.includes("multiplier") ? "0.5" : "1"} value={values[key]} onChange={(e) => setValues({ ...values, [key]: Number(e.target.value) })} className="tap-target rounded-xl border border-input bg-card px-3" /></label>)}</div>
+    <div className={`mt-2 text-sm font-bold ${weightsSum === 100 ? "text-green-700" : "text-red-700"}`}>{lang === "en" ? `Weights total: ${weightsSum}/100` : `Jumla ya uzito: ${weightsSum}/100`}</div>
+    <button disabled={saving || weightsSum !== 100 || Number(values.green_threshold) <= Number(values.yellow_threshold) || Number(values.max_limit) < Number(values.starter_limit)} onClick={() => void save()} className="tap-target mt-3 rounded-xl bg-primary px-4 font-bold text-primary-foreground">{lang === "en" ? "Save settings" : "Hifadhi mipangilio"}</button>
+  </details>;
 }
 
 function Metric({ icon, value, label }: { icon: React.ReactNode; value: number; label: string }) {

@@ -13,6 +13,36 @@ async function replay(item: QueueItem) {
   const db = getDB()!;
   const p = item.payload;
 
+  if (item.kind === "sale_bundle") {
+    let customerId: string | null = p.customer_id ?? null;
+    if (p.is_credit && !customerId && p.new_customer_name) {
+      let customerQuery = supabase.from("customers").select("id").eq("user_id", p.user_id).eq("name", p.new_customer_name);
+      customerQuery = p.customer_phone ? customerQuery.eq("phone", p.customer_phone) : customerQuery.is("phone", null);
+      const { data: existing } = await customerQuery.maybeSingle();
+      if (existing) customerId = existing.id;
+      else {
+        const { data, error } = await supabase.from("customers")
+          .insert({ name: p.new_customer_name, phone: p.customer_phone ?? null, user_id: p.user_id })
+          .select("id").single();
+        if (error) throw error;
+        customerId = data.id;
+      }
+    }
+    if (p.is_credit && customerId && p.customer_phone) {
+      const { error } = await supabase.from("customers").update({ phone: p.customer_phone }).eq("id", customerId);
+      if (error) throw error;
+    }
+    const { error } = await supabase.rpc("record_sale_bundle" as any, {
+      _items: p.items.map((line: any) => ({ product_id: line.product_id, quantity: line.quantity })),
+      _customer_id: customerId, _is_credit: p.is_credit,
+      _due_date: p.due_date ?? null, _override_reason: p.override_reason ?? null,
+      _request_id: p.request_id,
+    } as any);
+    if (error) throw error;
+    if (p.local_row_id) await db.sales.delete(p.local_row_id);
+    return;
+  }
+
   if (item.kind === "sale") {
     let customerId: string | null = p.customer_id ?? null;
     if (!customerId && p.new_customer_name) {
@@ -37,11 +67,10 @@ async function replay(item: QueueItem) {
       _unit_price: p.unit_price,
       _customer_id: customerId,
       _is_credit: p.is_credit,
+      _due_date: p.due_date ?? null,
+      _override_reason: p.override_reason ?? null,
     } as any);
     if (error) throw error;
-    if (p.is_credit && p.due_date && saleId) {
-      await supabase.from("sales").update({ due_date: p.due_date } as any).eq("id", saleId as any);
-    }
     await db.sales.delete(p.local_row_id);
     return;
   }
@@ -174,6 +203,13 @@ export async function discardReviewItem(queueId: number) {
         : item.kind === "credit_payment" ? db.credit_payments
           : undefined;
     await table?.delete(item.payload.local_row_id).catch(() => {});
+  }
+  if (item?.kind === "sale_bundle") {
+    if (item.payload.local_row_id) await db.sales.delete(item.payload.local_row_id).catch(() => {});
+    for (const line of item.payload.items ?? []) {
+      const product = await db.products.get(line.product_id);
+      if (product) await db.products.put({ ...product, current_stock: Number(product.current_stock) + Number(line.quantity) });
+    }
   }
   if (item?.kind === "product" && item.payload?.row?.id) {
     await db.products.delete(item.payload.row.id).catch(() => {});

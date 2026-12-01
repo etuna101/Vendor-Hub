@@ -86,7 +86,7 @@ function Assistant() {
       <div ref={scrollRef} className="flex-1 overflow-y-auto pr-1">
         {historyError && <div role="alert" className="mb-3 rounded-xl border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
           <p>{lang === "sw" ? "Historia ya mazungumzo haikupakiwa." : "Chat history could not be loaded."}</p>
-          <button type="button" className="mt-1 font-semibold underline" onClick={() => void retryHistory()}>{lang === "sw" ? "Jaribu tena" : "Try again"}</button>
+          <button type="button" className="mt-1 font-semibold hover:text-primary focus-visible:outline focus-visible:outline-2" onClick={() => void retryHistory()}>{lang === "sw" ? "Jaribu tena" : "Try again"}</button>
         </div>}
         {historyLoading ? <div className="space-y-3" aria-label={lang === "sw" ? "Inapakia" : "Loading"}><div className="h-16 w-3/4 animate-pulse rounded-2xl bg-primary/10" /><div className="ml-auto h-16 w-2/3 animate-pulse rounded-2xl bg-primary/10" /></div> : allMessages.length === 0 ? (
           <div className="card-soft p-5">

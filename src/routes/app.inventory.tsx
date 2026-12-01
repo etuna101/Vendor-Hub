@@ -48,10 +48,12 @@ function Inventory() {
     networkMode: "always",
     queryFn: () =>
       offlineList<any>("sales", async () => {
-        const { data, error } = await supabase.from("sales").select("id, user_id, product_id, quantity, total, date").gte("date", since.toISOString());
+        const { data, error } = await (supabase.from("sales") as any).select("id, user_id, product_id, quantity, total, date, sale_items(product_id,quantity,total)").gte("date", since.toISOString());
         if (error) throw error;
         return data ?? [];
-      }, (r) => new Date(r.date).getTime() >= since.getTime()),
+      }, (r) => new Date(r.date).getTime() >= since.getTime()).then((rows) => rows.flatMap((sale: any) => sale.sale_items?.length
+        ? sale.sale_items.map((line: any, index: number) => ({ ...sale, ...line, id: `${sale.id}-${index}` }))
+        : [sale])),
   });
 
   const advice = useMemo(() => buildStockAdvice(products as any, recentSales as any), [products, recentSales]);

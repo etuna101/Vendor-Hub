@@ -68,6 +68,7 @@ export async function recordSaleOfflineFirst(input: {
   customer_phone?: string;
   is_credit: boolean;
   due_date?: string | null;
+  override_reason?: string | null;
 }) {
   const userId = await currentUserId();
   const db = getDB();
@@ -96,11 +97,10 @@ export async function recordSaleOfflineFirst(input: {
       _unit_price: input.unit_price,
       _customer_id: customerId,
       _is_credit: input.is_credit,
+      _due_date: input.due_date || null,
+      _override_reason: input.override_reason || null,
     } as any);
     if (error) throw new Error(error.message);
-    if (input.is_credit && input.due_date && saleId) {
-      await supabase.from("sales").update({ due_date: input.due_date } as any).eq("id", saleId as any);
-    }
     return { queued: false, sale_id: (saleId as string | null) ?? null, total: input.quantity * input.unit_price };
   }
 
@@ -136,6 +136,67 @@ export async function recordSaleOfflineFirst(input: {
   }
   await enqueue("sale", { ...input, user_id: userId, local_row_id: localRowId });
   return { queued: true, sale_id: null, total: input.quantity * input.unit_price };
+}
+
+export async function recordSaleBundleOfflineFirst(input: {
+  items: Array<{ product_id: string; product_name: string; quantity: number; unit_price: number }>;
+  customer_id: string | null;
+  new_customer_name?: string;
+  customer_phone?: string;
+  is_credit: boolean;
+  due_date?: string | null;
+  override_reason?: string | null;
+}) {
+  if (!input.items.length) throw new Error("Add at least one product");
+  const userId = await currentUserId();
+  const db = getDB();
+  const requestId = newLocalId();
+  if (!isOffline()) {
+    let customerId = input.customer_id;
+    if (input.is_credit && !customerId && input.new_customer_name?.trim()) {
+      const { data, error } = await supabase.from("customers")
+        .insert({ name: input.new_customer_name.trim(), phone: input.customer_phone?.trim() || null, user_id: userId })
+        .select("id").single();
+      if (error) throw new Error(error.message);
+      customerId = data.id;
+    }
+    if (input.is_credit && customerId && input.customer_phone?.trim()) {
+      const { error } = await supabase.from("customers").update({ phone: input.customer_phone.trim() }).eq("id", customerId);
+      if (error) throw new Error(error.message);
+    }
+    const { data, error } = await supabase.rpc("record_sale_bundle" as any, {
+      _items: input.items.map(({ product_id, quantity }) => ({ product_id, quantity })),
+      _customer_id: customerId, _is_credit: input.is_credit,
+      _due_date: input.due_date || null, _override_reason: input.override_reason || null,
+      _request_id: requestId,
+    } as any);
+    if (error) throw new Error(error.message);
+    const result = data as { sale_id: string; total: number };
+    return { queued: false, sale_id: result.sale_id, total: Number(result.total) };
+  }
+
+  if (!db) throw new Error("Offline storage is unavailable in this browser. Reconnect before recording the sale.");
+  const localRowId = newLocalId();
+  const total = input.items.reduce((sum, line) => sum + line.quantity * line.unit_price, 0);
+  await db.sales.put({
+      id: localRowId, user_id: userId, product_id: null,
+      product_name_snapshot: `Basket (${input.items.length} items): ${input.items.map((line) => line.product_name).join(", ")}`,
+      quantity: 1, unit_price: total, total,
+      customer_id: input.customer_id, customer_name: input.new_customer_name ?? null,
+      customer_phone: input.customer_phone ?? null,
+      customers: input.new_customer_name ? { name: input.new_customer_name, phone: input.customer_phone ?? null } : null,
+      sale_items: input.items.map((line) => ({ product_id: line.product_id, product_name_snapshot: line.product_name, quantity: line.quantity, unit_price: line.unit_price, total: line.quantity * line.unit_price })),
+      is_credit: input.is_credit, credit_paid: false, date: new Date().toISOString(),
+      due_date: input.due_date ?? null, _pending: true,
+  } as any);
+  for (const line of input.items) {
+    const product = await db.products.get(line.product_id);
+    if (product) {
+      await db.products.put({ ...product, current_stock: Number(product.current_stock) - line.quantity });
+    }
+  }
+  await enqueue("sale_bundle", { ...input, user_id: userId, local_row_id: localRowId, request_id: requestId });
+  return { queued: true, sale_id: null, total };
 }
 
 export async function recordExpenseOfflineFirst(input: {
@@ -175,14 +236,10 @@ export async function recordCreditPaymentOfflineFirst(input: {
 }) {
   const userId = await currentUserId();
   if (!isOffline()) {
-    const { error } = await supabase
-      .from("credit_payments")
-      .insert({ sale_id: input.sale_id, amount: input.amount, note: input.note ?? null, user_id: userId } as any);
+    const { error } = await supabase.rpc("record_customer_credit_payment" as any, {
+      _sale_id: input.sale_id, _amount: input.amount, _note: input.note ?? null,
+    } as any);
     if (error) throw new Error(error.message);
-    if (input.mark_paid) {
-      const { error: paidError } = await supabase.from("sales").update({ credit_paid: true } as any).eq("id", input.sale_id);
-      if (paidError) console.error("Credit payment saved, but marking the sale paid failed:", paidError);
-    }
     return { queued: false };
   }
   const db = getDB();

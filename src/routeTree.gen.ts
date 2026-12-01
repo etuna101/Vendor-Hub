@@ -35,6 +35,7 @@ import { Route as AuthForgotRouteImport } from './routes/auth.forgot'
 import { Route as AuthSigninRouteImport } from './routes/auth.signin'
 import { Route as AuthSignupRouteImport } from './routes/auth.signup'
 import { Route as DotlovableOauthConsentRouteImport } from './routes/[.]lovable.oauth.consent'
+import { Route as AppCreditCustomerIdRouteImport } from './routes/app.credit.$customerId'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -166,6 +167,11 @@ const DotlovableOauthConsentRoute = DotlovableOauthConsentRouteImport.update({
   path: '/.lovable/oauth/consent',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AppCreditCustomerIdRoute = AppCreditCustomerIdRouteImport.update({
+  id: '/$customerId',
+  path: '/$customerId',
+  getParentRoute: () => AppCreditRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -180,7 +186,7 @@ export interface FileRoutesByFullPath {
   '/admin/stats': typeof AdminStatsRoute
   '/admin/vendors': typeof AdminVendorsRoute
   '/app/assistant': typeof AppAssistantRoute
-  '/app/credit': typeof AppCreditRoute
+  '/app/credit': typeof AppCreditRouteWithChildren
   '/app/dashboard': typeof AppDashboardRoute
   '/app/expenses': typeof AppExpensesRoute
   '/app/inventory': typeof AppInventoryRoute
@@ -194,6 +200,7 @@ export interface FileRoutesByFullPath {
   '/admin/': typeof AdminIndexRoute
   '/app/': typeof AppIndexRoute
   '/.lovable/oauth/consent': typeof DotlovableOauthConsentRoute
+  '/app/credit/$customerId': typeof AppCreditCustomerIdRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -206,7 +213,7 @@ export interface FileRoutesByTo {
   '/admin/stats': typeof AdminStatsRoute
   '/admin/vendors': typeof AdminVendorsRoute
   '/app/assistant': typeof AppAssistantRoute
-  '/app/credit': typeof AppCreditRoute
+  '/app/credit': typeof AppCreditRouteWithChildren
   '/app/dashboard': typeof AppDashboardRoute
   '/app/expenses': typeof AppExpensesRoute
   '/app/inventory': typeof AppInventoryRoute
@@ -220,6 +227,7 @@ export interface FileRoutesByTo {
   '/admin': typeof AdminIndexRoute
   '/app': typeof AppIndexRoute
   '/.lovable/oauth/consent': typeof DotlovableOauthConsentRoute
+  '/app/credit/$customerId': typeof AppCreditCustomerIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -235,7 +243,7 @@ export interface FileRoutesById {
   '/admin/stats': typeof AdminStatsRoute
   '/admin/vendors': typeof AdminVendorsRoute
   '/app/assistant': typeof AppAssistantRoute
-  '/app/credit': typeof AppCreditRoute
+  '/app/credit': typeof AppCreditRouteWithChildren
   '/app/dashboard': typeof AppDashboardRoute
   '/app/expenses': typeof AppExpensesRoute
   '/app/inventory': typeof AppInventoryRoute
@@ -249,6 +257,7 @@ export interface FileRoutesById {
   '/admin/': typeof AdminIndexRoute
   '/app/': typeof AppIndexRoute
   '/.lovable/oauth/consent': typeof DotlovableOauthConsentRoute
+  '/app/credit/$customerId': typeof AppCreditCustomerIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -279,6 +288,7 @@ export interface FileRouteTypes {
     | '/admin/'
     | '/app/'
     | '/.lovable/oauth/consent'
+    | '/app/credit/$customerId'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -305,6 +315,7 @@ export interface FileRouteTypes {
     | '/admin'
     | '/app'
     | '/.lovable/oauth/consent'
+    | '/app/credit/$customerId'
   id:
     | '__root__'
     | '/'
@@ -333,6 +344,7 @@ export interface FileRouteTypes {
     | '/admin/'
     | '/app/'
     | '/.lovable/oauth/consent'
+    | '/app/credit/$customerId'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -529,6 +541,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DotlovableOauthConsentRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/app/credit/$customerId': {
+      id: '/app/credit/$customerId'
+      path: '/$customerId'
+      fullPath: '/app/credit/$customerId'
+      preLoaderRoute: typeof AppCreditCustomerIdRouteImport
+      parentRoute: typeof AppCreditRoute
+    }
   }
 }
 
@@ -552,9 +571,21 @@ const AdminRouteChildren: AdminRouteChildren = {
 
 const AdminRouteWithChildren = AdminRoute._addFileChildren(AdminRouteChildren)
 
+interface AppCreditRouteChildren {
+  AppCreditCustomerIdRoute: typeof AppCreditCustomerIdRoute
+}
+
+const AppCreditRouteChildren: AppCreditRouteChildren = {
+  AppCreditCustomerIdRoute: AppCreditCustomerIdRoute,
+}
+
+const AppCreditRouteWithChildren = AppCreditRoute._addFileChildren(
+  AppCreditRouteChildren,
+)
+
 interface AppRouteChildren {
   AppAssistantRoute: typeof AppAssistantRoute
-  AppCreditRoute: typeof AppCreditRoute
+  AppCreditRoute: typeof AppCreditRouteWithChildren
   AppDashboardRoute: typeof AppDashboardRoute
   AppExpensesRoute: typeof AppExpensesRoute
   AppInventoryRoute: typeof AppInventoryRoute
@@ -566,7 +597,7 @@ interface AppRouteChildren {
 
 const AppRouteChildren: AppRouteChildren = {
   AppAssistantRoute: AppAssistantRoute,
-  AppCreditRoute: AppCreditRoute,
+  AppCreditRoute: AppCreditRouteWithChildren,
   AppDashboardRoute: AppDashboardRoute,
   AppExpensesRoute: AppExpensesRoute,
   AppInventoryRoute: AppInventoryRoute,
