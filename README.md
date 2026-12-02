@@ -1,32 +1,25 @@
-<!-- LOVABLE:BEGIN -->
-> [!IMPORTANT]
-> This project is connected to [Lovable](https://lovable.dev). Avoid rewriting
-> published git history — force pushing, or rebasing/amending/squashing commits
-> that are already pushed — as it rewrites history on Lovable's side and the
-> user will likely lose their project history.
->
-> Commits you push to the connected branch sync back to Lovable and show up in
-> the editor, so keep the branch in a working state.
-<!-- LOVABLE:END -->
-
 # VendorHub — Kenya Kiosk Keeper
 
-VendorHub is a mobile-first business management app for kiosk and market vendors in Kenya. Vendors can record sales and expenses, manage stock and customer credit, and review business performance in English or Swahili.
+VendorHub is a mobile-first business management application for kiosk and market vendors in Kenya. It brings day-to-day sales, expenses, stock, customer credit, and business reporting together in one place. The interface is available in English and Swahili, and the installable Progressive Web App (PWA) is designed for use on phones as well as desktop browsers.
+
+Vendors create an account, verify their email, and wait for an administrator to approve access. Once approved, they can manage their own business records. The application uses Supabase authentication and database security policies to keep vendor data scoped to the signed-in account; administrators have separate tools for managing vendor access and platform settings.
 
 ## Features
 
 - Vendor registration, sign-in, email verification, approval status, and profile management
-- Vendor dashboard, reports, and sales, expenses, inventory, and credit records
-- Cash and credit sales, customer payments, restocking, and stock-loss records
-- Customer debt balances, due-date notifications, and payment reminders
-- M-Pesa STK Push for payments, with payment results processed through a Supabase callback
-- Offline-first access to cached records and queued sales, expenses, inventory, and credit-payment changes; queued changes sync when the device reconnects and can be reviewed
-- Business assistant that summarizes vendor data and answers questions using a server-side Groq API call
-- Admin tools for vendor approvals, administrators, platform statistics, AI interaction logs, and assistant prompts
-- Lovable MCP tools for authorized business summaries, product and credit lookups, and recording sales or expenses
-- Installable Progressive Web App (PWA)
+- Record cash and credit sales, including multi-product baskets, and track customer repayments
+- Maintain product inventory, record restocks and stock losses, and track business expenses
+- Review sales, expenses, stock, credit balances, and business performance in the dashboard and reports
+- See customer credit scores, categories, limits, overdue balances, and score history; scoring guidance is described in [Customer credit scoring](docs/credit-scoring.md)
+- Receive in-app due-date notifications and prepare payment reminders. Reminders are saved in history; live SMS delivery is not currently connected in the app
+- Start M-Pesa STK Push payment requests when the Supabase Edge Functions and Daraja credentials are configured
+- Work with cached records while offline and review queued changes for sync when connectivity returns
+- Ask the business assistant questions about vendor records; responses use the server-side Groq API when configured
+- Use administrator screens for vendor approvals, admin accounts, platform statistics, assistant prompts, and AI interaction logs
+- Offer authorized business-summary, product and credit lookup, and sales and expense recording tools through the app's MCP integration
+- Install the PWA on a supported device for an app-like experience
 
-Live M-Pesa and SMS delivery require provider credentials and deployed Supabase Edge Functions. Reminders can also be recorded in the app without live SMS delivery. See [Supabase setup](supabase/OWN_SUPABASE_SETUP.md).
+M-Pesa payments and the assistant require configured server-side credentials and deployed Supabase services. The repository includes Edge Functions for SMS and reminder workflows, but the current in-app reminder flow records reminders without live SMS delivery. See [Supabase setup](supabase/OWN_SUPABASE_SETUP.md) before deploying integrations.
 
 ## Tech stack
 
@@ -37,7 +30,7 @@ Live M-Pesa and SMS delivery require provider credentials and deployed Supabase 
 - Tailwind CSS and Radix UI
 - Dexie / IndexedDB for offline records and sync queue
 - Vite PWA plugin and Workbox
-- Lovable MCP integration
+- MCP server integration
 
 ## Requirements
 
@@ -69,7 +62,7 @@ Run commands from this directory (`kenya-kiosk-keeper`).
 
    The Vite variables are public client configuration. `GROQ_API_KEY` is a server secret: do not prefix it with `VITE_` or expose it in browser code. The app uses only the Supabase publishable/anon key; never put a service-role key or database password in client configuration. Provider secrets for M-Pesa and SMS belong in Supabase Edge Function secrets.
 
-3. Configure the Supabase schema, authentication, and any integrations you need by following [Supabase setup](supabase/OWN_SUPABASE_SETUP.md). The app relies on the project's tables, row-level security policies, and database RPCs.
+3. Configure the Supabase schema, authentication, and any integrations you need by following [Supabase setup](supabase/OWN_SUPABASE_SETUP.md). The app relies on the project's tables, row-level security policies, and database RPCs. For credit score rules and limits, see [Customer credit scoring](docs/credit-scoring.md).
 
 4. Start the development server:
 
