@@ -5,6 +5,11 @@ export function isOffline() {
   return typeof navigator !== "undefined" && !navigator.onLine;
 }
 
+function isNetworkFailure(error: unknown) {
+  const value = error as { message?: string; name?: string };
+  return value?.name === "FetchError" || value?.name === "TypeError" || /network|fetch failed|failed to fetch|timeout|connection/i.test(value?.message ?? "");
+}
+
 async function currentUserId(): Promise<string> {
   const { data } = await supabase.auth.getSession();
   const id = data.session?.user.id;
@@ -72,36 +77,24 @@ export async function recordSaleOfflineFirst(input: {
 }) {
   const userId = await currentUserId();
   const db = getDB();
+  const requestId = newLocalId();
 
   if (!isOffline()) {
-    let customerId = input.customer_id;
-    if (input.is_credit && !customerId && input.new_customer_name?.trim()) {
-      const { data, error } = await supabase
-        .from("customers")
-        .insert({ name: input.new_customer_name.trim(), phone: input.customer_phone?.trim() || null, user_id: userId })
-        .select("id")
-        .single();
-      if (error) throw new Error(error.message);
-      customerId = data.id;
+    try {
+      const { data, error } = await supabase.rpc("record_sale_bundle" as any, {
+        _items: [{ product_id: input.product_id, quantity: input.quantity }],
+        _customer_id: input.customer_id, _is_credit: input.is_credit,
+        _due_date: input.due_date || null, _override_reason: input.override_reason || null,
+        _request_id: requestId, _new_customer_name: input.new_customer_name?.trim() || null,
+        _customer_phone: input.customer_phone?.trim() || null,
+      } as any);
+      if (error) throw error;
+      const result = data as { sale_id: string; total: number };
+      return { queued: false, sale_id: result.sale_id, total: Number(result.total) };
+    } catch (error) {
+      if (!isNetworkFailure(error)) throw new Error((error as Error).message);
+      // The request may have committed; enqueue with its original idempotency key.
     }
-    if (input.is_credit && customerId && input.customer_phone?.trim()) {
-      const { error } = await supabase
-        .from("customers")
-        .update({ phone: input.customer_phone.trim() })
-        .eq("id", customerId);
-      if (error) throw new Error(error.message);
-    }
-    const { data: saleId, error } = await supabase.rpc("record_sale" as any, {
-      _product_id: input.product_id,
-      _quantity: input.quantity,
-      _unit_price: input.unit_price,
-      _customer_id: customerId,
-      _is_credit: input.is_credit,
-      _due_date: input.due_date || null,
-      _override_reason: input.override_reason || null,
-    } as any);
-    if (error) throw new Error(error.message);
-    return { queued: false, sale_id: (saleId as string | null) ?? null, total: input.quantity * input.unit_price };
   }
 
   // Offline: write locally + queue, and reflect it in the UI right away.
@@ -134,7 +127,7 @@ export async function recordSaleOfflineFirst(input: {
       });
     }
   }
-  await enqueue("sale", { ...input, user_id: userId, local_row_id: localRowId });
+  await enqueue("sale", { ...input, user_id: userId, local_row_id: localRowId, request_id: requestId });
   return { queued: true, sale_id: null, total: input.quantity * input.unit_price };
 }
 
@@ -152,27 +145,21 @@ export async function recordSaleBundleOfflineFirst(input: {
   const db = getDB();
   const requestId = newLocalId();
   if (!isOffline()) {
-    let customerId = input.customer_id;
-    if (input.is_credit && !customerId && input.new_customer_name?.trim()) {
-      const { data, error } = await supabase.from("customers")
-        .insert({ name: input.new_customer_name.trim(), phone: input.customer_phone?.trim() || null, user_id: userId })
-        .select("id").single();
-      if (error) throw new Error(error.message);
-      customerId = data.id;
+    try {
+      const { data, error } = await supabase.rpc("record_sale_bundle" as any, {
+        _items: input.items.map(({ product_id, quantity }) => ({ product_id, quantity })),
+        _customer_id: input.customer_id, _is_credit: input.is_credit,
+        _due_date: input.due_date || null, _override_reason: input.override_reason || null,
+        _request_id: requestId, _new_customer_name: input.new_customer_name?.trim() || null,
+        _customer_phone: input.customer_phone?.trim() || null,
+      } as any);
+      if (error) throw error;
+      const result = data as { sale_id: string; total: number };
+      return { queued: false, sale_id: result.sale_id, total: Number(result.total) };
+    } catch (error) {
+      if (!isNetworkFailure(error)) throw new Error((error as Error).message);
+      // Keep the same request ID: the server may have committed before the reply was lost.
     }
-    if (input.is_credit && customerId && input.customer_phone?.trim()) {
-      const { error } = await supabase.from("customers").update({ phone: input.customer_phone.trim() }).eq("id", customerId);
-      if (error) throw new Error(error.message);
-    }
-    const { data, error } = await supabase.rpc("record_sale_bundle" as any, {
-      _items: input.items.map(({ product_id, quantity }) => ({ product_id, quantity })),
-      _customer_id: customerId, _is_credit: input.is_credit,
-      _due_date: input.due_date || null, _override_reason: input.override_reason || null,
-      _request_id: requestId,
-    } as any);
-    if (error) throw new Error(error.message);
-    const result = data as { sale_id: string; total: number };
-    return { queued: false, sale_id: result.sale_id, total: Number(result.total) };
   }
 
   if (!db) throw new Error("Offline storage is unavailable in this browser. Reconnect before recording the sale.");
@@ -205,8 +192,11 @@ export async function recordExpenseOfflineFirst(input: {
   description: string;
 }) {
   const userId = await currentUserId();
+  const requestId = newLocalId();
   if (!isOffline()) {
-    const { error } = await supabase.from("expenses").insert({ ...input, user_id: userId } as any);
+    const { error } = await supabase.rpc("record_expense_idempotent" as any, {
+      _request_id: requestId, _category: input.category, _amount: input.amount, _description: input.description ?? null,
+    } as any);
     if (error) throw new Error(error.message);
     return { queued: false };
   }
@@ -235,9 +225,10 @@ export async function recordCreditPaymentOfflineFirst(input: {
   mark_paid?: boolean;
 }) {
   const userId = await currentUserId();
+  const requestId = newLocalId();
   if (!isOffline()) {
     const { error } = await supabase.rpc("record_customer_credit_payment" as any, {
-      _sale_id: input.sale_id, _amount: input.amount, _note: input.note ?? null,
+      _sale_id: input.sale_id, _amount: input.amount, _note: input.note ?? null, _request_id: requestId,
     } as any);
     if (error) throw new Error(error.message);
     return { queued: false };
@@ -260,21 +251,27 @@ export async function recordCreditPaymentOfflineFirst(input: {
       if (sale) await db.sales.put({ ...sale, credit_paid: true });
     }
   }
-  await enqueue("credit_payment", { ...input, user_id: userId, local_row_id: localRowId });
+  await enqueue("credit_payment", { ...input, user_id: userId, local_row_id: localRowId, request_id: requestId });
   return { queued: true };
 }
 
 export async function recordRestockOfflineFirst(input: {
   product_id: string;
   quantity: number;
+  cost_price?: number;
+  vendor_name?: string;
   note?: string;
 }) {
   const userId = await currentUserId();
+  const requestId = newLocalId();
   if (!isOffline()) {
     const { error } = await supabase.rpc("record_restock" as any, {
       _product_id: input.product_id,
       _quantity: input.quantity,
       _note: input.note ?? null,
+      _cost_price: input.cost_price ?? null,
+      _vendor_name: input.vendor_name ?? null,
+      _request_id: requestId,
     } as any);
     if (error) throw new Error(error.message);
     return { queued: false };
@@ -284,10 +281,10 @@ export async function recordRestockOfflineFirst(input: {
   {
     const product = await db.products.get(input.product_id);
     if (product) {
-      await db.products.put({ ...product, current_stock: Number(product.current_stock) + input.quantity });
+      await db.products.put({ ...product, current_stock: Number(product.current_stock) + input.quantity, cost_price: input.cost_price ?? product.cost_price });
     }
   }
-  await enqueue("restock", { ...input, user_id: userId });
+  await enqueue("restock", { ...input, user_id: userId, request_id: requestId });
   return { queued: true };
 }
 
@@ -299,12 +296,14 @@ export async function recordStockLossOfflineFirst(input: {
   note?: string;
 }) {
   const userId = await currentUserId();
+  const requestId = newLocalId();
   if (!isOffline()) {
     const { error } = await supabase.rpc("record_stock_loss" as any, {
       _product_id: input.product_id,
       _quantity: input.quantity,
       _reason: input.reason,
       _note: input.note ?? null,
+      _request_id: requestId,
     } as any);
     if (error) throw new Error(error.message);
     return { queued: false };
@@ -317,7 +316,7 @@ export async function recordStockLossOfflineFirst(input: {
       await db.products.put({ ...product, current_stock: Number(product.current_stock) - input.quantity });
     }
   }
-  await enqueue("loss", { ...input, user_id: userId });
+  await enqueue("loss", { ...input, user_id: userId, request_id: requestId });
   return { queued: true };
 }
 

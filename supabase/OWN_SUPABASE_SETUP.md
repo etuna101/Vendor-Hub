@@ -19,8 +19,27 @@ already exist:
 - admin vendor listing and approve/reject/suspend/reinstate/delete RPCs
 - pending profiles and vendor roles for Auth users who registered earlier
 
-It is safe to run once on an empty project. If a statement fails because an object
-already exists, that object is already correct — continue with the rest.
+## Updating an existing project
+
+Run the full schema bundle only on a new, empty project. It is not a re-runnable
+upgrade script: if your project already has schema objects such as `app_role`, do
+not run the full bundle again. Apply the relevant migration instead.
+
+To fix stock loss recording in an existing project, run this SQL in the Supabase
+SQL Editor (or deploy `20261201090000_allow_stock_loss_history.sql` through the
+Supabase CLI):
+
+```sql
+ALTER TABLE public.stock_history
+  DROP CONSTRAINT IF EXISTS stock_history_change_type_check;
+
+ALTER TABLE public.stock_history
+  ADD CONSTRAINT stock_history_change_type_check
+  CHECK (change_type IN ('restock', 'sale', 'adjustment', 'loss'));
+```
+
+This updates the constraint without recreating tables or changing existing stock
+data.
 
 ## 2. Auth settings
 
@@ -196,3 +215,9 @@ Then set the function secrets and deploy (section 4 above):
 `DARAJA_CALLBACK_TOKEN`, `AT_USERNAME`, `AT_API_KEY`, optional `AT_SENDER_ID`,
 and `CRON_SECRET`, then deploy `mpesa-stk`, `mpesa-callback`, `send-sms`,
 `debt-reminders`.
+
+The project cron migration now reads `CRON_SECRET` from Supabase Vault. Rotate
+the old value before applying it: set a newly generated `CRON_SECRET` as the
+Edge Function secret and store that same value in Vault under the name
+`CRON_SECRET` (Vault → Secrets). Then deploy `debt-reminders` and apply the new
+migrations. Do not put the value in SQL, source control, or the cron command.

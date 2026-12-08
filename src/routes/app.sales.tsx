@@ -208,9 +208,10 @@ function NewSaleDialog({
     e.preventDefault();
     if (cart.length === 0) return toast.error(lang === "en" ? "Add at least one product" : "Ongeza bidhaa angalau moja");
     if (product) return toast.error(lang === "en" ? "Add the selected product to the sale first" : "Ongeza bidhaa uliyochagua kwanza");
-    if (isCredit && !dueDate) return toast.error(lang === "en" ? "Pick a due date for this credit sale" : "Chagua tarehe ya kulipa deni");
+    const todayNairobi = new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    if (isCredit && (!dueDate || dueDate < todayNairobi)) return toast.error(lang === "en" ? "Pick a due date today or later" : "Chagua tarehe ya leo au baadaye");
     if (isCredit && !customerId && !newCustomer.trim()) return toast.error(lang === "en" ? "Enter the debtor's name" : "Weka jina la mdaiwa");
-    if (isCredit && !customerPhone.trim()) return toast.error(lang === "en" ? "Enter the debtor's phone number" : "Weka nambari ya simu ya mdaiwa");
+    if (isCredit && !/^((?:\+?254|0)?[17]\d{8})$/.test(customerPhone.replace(/[\s()-]/g, ""))) return toast.error(lang === "en" ? "Enter a valid Kenyan phone number" : "Weka nambari sahihi ya simu ya Kenya");
     if (needsOverride && !overrideReason.trim()) return toast.error(lang === "en" ? "Enter a reason to override this credit rule" : "Eleza sababu ya kuvunja kanuni hii ya deni");
     if (!online && isCredit) return toast.error(lang === "en" ? "Connect to the internet to check this customer's credit limit" : "Unganisha intaneti kuangalia kikomo cha deni cha mteja");
     setSaving(true);
@@ -310,11 +311,11 @@ function NewSaleDialog({
               )}
               <label className="flex flex-col gap-1">
                 <span className="text-sm font-semibold">{lang === "en" ? "Debtor phone number" : "Nambari ya simu ya mdaiwa"}</span>
-                <input type="tel" required value={customerPhone} onChange={(e) => setCustomerPhone(e.target.value)} placeholder="07XX XXX XXX" className="tap-target rounded-xl border border-input bg-card px-4" />
+                <input type="tel" inputMode="tel" required pattern="(?:\+?254[\s()-]*|0[\s()-]*|)[17](?:[\s()-]*[0-9]){8}" value={customerPhone} onChange={(e) => setCustomerPhone(e.target.value)} placeholder="07XX XXX XXX" className="tap-target rounded-xl border border-input bg-card px-4" />
               </label>
               <label className="flex flex-col gap-1">
                 <span className="text-sm font-semibold">{lang === "en" ? "Due date" : "Tarehe ya kulipa"}</span>
-                <input type="date" required value={dueDate} onChange={(e) => setDueDate(e.target.value)} className="tap-target rounded-xl border border-input bg-card px-3" />
+                <input type="date" required min={new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString().slice(0, 10)} value={dueDate} onChange={(e) => setDueDate(e.target.value)} className="tap-target rounded-xl border border-input bg-card px-3" />
               </label>
             </div>
           )}

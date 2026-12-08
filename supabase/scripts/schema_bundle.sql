@@ -87,7 +87,7 @@ CREATE TABLE public.stock_history (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
   product_id UUID NOT NULL REFERENCES public.products(id) ON DELETE CASCADE,
-  change_type TEXT NOT NULL CHECK (change_type IN ('restock','sale','adjustment')),
+  change_type TEXT NOT NULL CHECK (change_type IN ('restock','sale','adjustment','loss')),
   quantity NUMERIC NOT NULL,
   note TEXT,
   date TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -715,6 +715,14 @@ CREATE TRIGGER on_auth_user_created AFTER INSERT ON auth.users
   FOR EACH ROW EXECUTE FUNCTION public.handle_new_user();
 
 -- ================= 20260817063335_cf391a0b-36a1-40af-90db-44aba2b5c62b.sql =================
+
+-- Loss events are written by record_stock_loss(). Update the original stock
+-- history check constraint for databases created from the earlier schema.
+ALTER TABLE public.stock_history
+  DROP CONSTRAINT IF EXISTS stock_history_change_type_check;
+ALTER TABLE public.stock_history
+  ADD CONSTRAINT stock_history_change_type_check
+  CHECK (change_type IN ('restock', 'sale', 'adjustment', 'loss'));
 
 ALTER TABLE public.stock_history ADD COLUMN IF NOT EXISTS value numeric NOT NULL DEFAULT 0;
 ALTER TABLE public.stock_history ADD COLUMN IF NOT EXISTS reason text;

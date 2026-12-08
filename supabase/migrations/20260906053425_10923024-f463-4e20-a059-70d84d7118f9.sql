@@ -9,10 +9,10 @@ SELECT cron.schedule(
   '0 4 * * *',
   $$
   SELECT net.http_post(
-    url := 'https://xqjcvilgexoqkdhfpvfh.supabase.co/functions/v1/debt-reminders',
+    url := 'https://ibivokyralgxxqkfdcpm.supabase.co/functions/v1/debt-reminders',
     headers := jsonb_build_object(
       'Content-Type', 'application/json',
-      'x-cron-secret', '8JHp2PRjzxADbEF-7pMiA5CgLZmlfQdd_VeVG6nqvmviKBfD'
+      'x-cron-secret', (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'CRON_SECRET' LIMIT 1)
     ),
     body := '{}'::jsonb
   );

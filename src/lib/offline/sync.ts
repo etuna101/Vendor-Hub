@@ -8,35 +8,23 @@ function isStockConflict(message: string) {
   return m.includes("insufficient stock") || m.includes("product not found") || m.includes("exceeds current stock");
 }
 
+function requiresReview(message: string) {
+  const m = message.toLowerCase();
+  return isStockConflict(message) || /permission denied|not authorized|not authenticated|row-level security|violates .*constraint|invalid .*reason|reason .*required|does not belong|due date|credit limit|overdue|red customer|exceeds remaining|amount must|must be positive|not found or inactive|could not find the function|schema cache|invalid input syntax|foreign key/.test(m);
+}
+
 /** Replay one queued action against the backend. Throws for retryable errors. */
 async function replay(item: QueueItem) {
   const db = getDB()!;
   const p = item.payload;
 
   if (item.kind === "sale_bundle") {
-    let customerId: string | null = p.customer_id ?? null;
-    if (p.is_credit && !customerId && p.new_customer_name) {
-      let customerQuery = supabase.from("customers").select("id").eq("user_id", p.user_id).eq("name", p.new_customer_name);
-      customerQuery = p.customer_phone ? customerQuery.eq("phone", p.customer_phone) : customerQuery.is("phone", null);
-      const { data: existing } = await customerQuery.maybeSingle();
-      if (existing) customerId = existing.id;
-      else {
-        const { data, error } = await supabase.from("customers")
-          .insert({ name: p.new_customer_name, phone: p.customer_phone ?? null, user_id: p.user_id })
-          .select("id").single();
-        if (error) throw error;
-        customerId = data.id;
-      }
-    }
-    if (p.is_credit && customerId && p.customer_phone) {
-      const { error } = await supabase.from("customers").update({ phone: p.customer_phone }).eq("id", customerId);
-      if (error) throw error;
-    }
     const { error } = await supabase.rpc("record_sale_bundle" as any, {
       _items: p.items.map((line: any) => ({ product_id: line.product_id, quantity: line.quantity })),
-      _customer_id: customerId, _is_credit: p.is_credit,
+      _customer_id: p.customer_id ?? null, _is_credit: p.is_credit,
       _due_date: p.due_date ?? null, _override_reason: p.override_reason ?? null,
       _request_id: p.request_id,
+      _new_customer_name: p.new_customer_name ?? null, _customer_phone: p.customer_phone ?? null,
     } as any);
     if (error) throw error;
     if (p.local_row_id) await db.sales.delete(p.local_row_id);
@@ -44,31 +32,12 @@ async function replay(item: QueueItem) {
   }
 
   if (item.kind === "sale") {
-    let customerId: string | null = p.customer_id ?? null;
-    if (!customerId && p.new_customer_name) {
-      const { data, error } = await supabase
-        .from("customers")
-        .insert({ name: p.new_customer_name, phone: p.customer_phone ?? null, user_id: p.user_id })
-        .select("id")
-        .single();
-      if (error) throw error;
-      customerId = data.id;
-    }
-    if (p.is_credit && customerId && p.customer_phone) {
-      const { error } = await supabase
-        .from("customers")
-        .update({ phone: p.customer_phone })
-        .eq("id", customerId);
-      if (error) throw error;
-    }
-    const { data: saleId, error } = await supabase.rpc("record_sale" as any, {
-      _product_id: p.product_id,
-      _quantity: p.quantity,
-      _unit_price: p.unit_price,
-      _customer_id: customerId,
-      _is_credit: p.is_credit,
-      _due_date: p.due_date ?? null,
-      _override_reason: p.override_reason ?? null,
+    const { error } = await supabase.rpc("record_sale_bundle" as any, {
+      _items: [{ product_id: p.product_id, quantity: p.quantity }],
+      _customer_id: p.customer_id ?? null, _is_credit: p.is_credit,
+      _due_date: p.due_date ?? null, _override_reason: p.override_reason ?? null,
+      _request_id: p.request_id ?? item.localId, _new_customer_name: p.new_customer_name ?? null,
+      _customer_phone: p.customer_phone ?? null,
     } as any);
     if (error) throw error;
     await db.sales.delete(p.local_row_id);
@@ -76,11 +45,8 @@ async function replay(item: QueueItem) {
   }
 
   if (item.kind === "expense") {
-    const { error } = await supabase.from("expenses").insert({
-      user_id: p.user_id,
-      category: p.category,
-      amount: p.amount,
-      description: p.description,
+    const { error } = await supabase.rpc("record_expense_idempotent" as any, {
+      _request_id: item.localId, _category: p.category, _amount: p.amount, _description: p.description ?? null,
     } as any);
     if (error) throw error;
     await db.expenses.delete(p.local_row_id);
@@ -92,6 +58,9 @@ async function replay(item: QueueItem) {
       _product_id: p.product_id,
       _quantity: p.quantity,
       _note: p.note ?? null,
+      _cost_price: p.cost_price ?? null,
+      _vendor_name: p.vendor_name ?? null,
+      _request_id: item.localId,
     } as any);
     if (error) throw error;
     return;
@@ -103,25 +72,17 @@ async function replay(item: QueueItem) {
       _quantity: p.quantity,
       _reason: p.reason,
       _note: p.note ?? null,
+      _request_id: item.localId,
     } as any);
     if (error) throw error;
     return;
   }
 
   if (item.kind === "credit_payment") {
-    const { error } = await supabase.from("credit_payments").insert({
-      user_id: p.user_id,
-      sale_id: p.sale_id,
-      amount: p.amount,
-      note: p.note ?? null,
+    const { error } = await supabase.rpc("record_customer_credit_payment" as any, {
+      _sale_id: p.sale_id, _amount: p.amount, _note: p.note ?? null, _request_id: item.localId,
     } as any);
     if (error) throw error;
-    if (p.mark_paid) {
-      const { error: paidError } = await supabase.from("sales").update({ credit_paid: true } as any).eq("id", p.sale_id);
-      // The payment insert already committed. Retrying this queue item could
-      // create a duplicate payment, so report the follow-up failure separately.
-      if (paidError) console.error("Offline credit payment synced, but marking the sale paid failed:", paidError);
-    }
     await db.credit_payments.delete(p.local_row_id);
     return;
   }
@@ -172,8 +133,8 @@ export async function processQueue(): Promise<SyncResult> {
         synced++;
       } catch (err: any) {
         const message = String(err?.message ?? err ?? "Sync failed");
-        if (isStockConflict(message)) {
-          // Stock would go negative (sold elsewhere first) — never apply silently.
+        if (requiresReview(message)) {
+          // Permanent rule or ownership failures need a human decision.
           await db.queue.update(item.id!, { status: "needs_review", reviewReason: message });
           needsReview++;
         } else {
@@ -182,7 +143,7 @@ export async function processQueue(): Promise<SyncResult> {
             ? { status: "needs_review", reviewReason: "Retry limit reached. Check your connection and retry this item from the review panel." }
             : { status: "pending", attempts });
           if (attempts >= 5) needsReview++;
-          break; // keep order: stop on the first retryable failure
+          // Keep scanning: one flaky request must not block independent actions.
         }
       }
     }

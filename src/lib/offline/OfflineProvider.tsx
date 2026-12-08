@@ -62,8 +62,8 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
       toast.warning(lang === "sw" ? "Inahitaji ukaguzi" : "Needs review", {
         description:
           lang === "sw"
-            ? "Muuzo mmoja haukuweza kuhifadhiwa kwa sababu ya hisa. Angalia Dashibodi."
-            : "A sale could not be saved because of stock. Check your Dashboard.",
+            ? "Kitendo kimoja kinahitaji ukaguzi wa hisa, ruhusa au kanuni za deni. Angalia Dashibodi."
+            : "An action needs review for stock, permission, or credit rules. Check your Dashboard.",
       });
     }
   };

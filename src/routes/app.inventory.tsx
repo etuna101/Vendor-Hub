@@ -324,12 +324,14 @@ function RestockDialog({ productId, product, initialQty = 1, onClose, onSaved }:
   const { refresh } = useOffline();
   const [qty, setQty] = useState(initialQty);
   const [note, setNote] = useState("");
+  const [costPrice, setCostPrice] = useState(Number(product.cost_price ?? 0));
+  const [vendorName, setVendorName] = useState("");
   const [saving, setSaving] = useState(false);
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
     try {
-      const res = await recordRestockOfflineFirst({ product_id: productId, quantity: qty, note: note || undefined });
+      const res = await recordRestockOfflineFirst({ product_id: productId, quantity: qty, cost_price: costPrice, vendor_name: vendorName || undefined, note: note || undefined });
       await refresh();
       toast.success(res.queued ? (lang === "sw" ? "Imehifadhiwa — itasawazishwa" : "Saved — will sync") : "Stock updated");
       onSaved();
@@ -345,6 +347,8 @@ function RestockDialog({ productId, product, initialQty = 1, onClose, onSaved }:
       <form onSubmit={submit} className="flex flex-col gap-3">
         <p className="text-sm text-muted-foreground">Current: {formatQty(Number(product.current_stock))} {product.unit}</p>
         <FormField label={`${t("quantity")} (${product.unit})`}><input type="number" min="0.01" step="0.01" required value={qty} onChange={(e) => setQty(Number(e.target.value))} className="tap-target w-full rounded-xl border border-input bg-card px-4" /></FormField>
+        <FormField label={lang === "sw" ? "Bei ya kununua kwa kipimo" : "Buying price per unit (KES)"}><input type="number" min="0" step="0.01" required value={costPrice} onChange={(e) => setCostPrice(Number(e.target.value))} className="tap-target w-full rounded-xl border border-input bg-card px-4" /></FormField>
+        <FormField label={lang === "sw" ? "Jina la muuzaji" : "Supplier name"}><input value={vendorName} onChange={(e) => setVendorName(e.target.value)} className="tap-target w-full rounded-xl border border-input bg-card px-4" /></FormField>
         <FormField label={t("description")}><input value={note} onChange={(e) => setNote(e.target.value)} className="tap-target w-full rounded-xl border border-input bg-card px-4" /></FormField>
         <div className="mt-2 flex gap-2">
           <button type="button" onClick={onClose} className="tap-target flex-1 rounded-2xl border border-border font-semibold">{t("cancel")}</button>

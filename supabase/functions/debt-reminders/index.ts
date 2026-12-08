@@ -18,6 +18,11 @@ Deno.serve(async (request) => {
       .not("due_date", "is", null)
       .lte("due_date", tomorrow);
     if (error) throw error;
+    const vendorIds = [...new Set((sales ?? []).map((sale) => sale.user_id))];
+    const { data: vendors } = vendorIds.length
+      ? await admin.from("profiles").select("id,business_name").in("id", vendorIds)
+      : { data: [] };
+    const vendorNames = new Map((vendors ?? []).map((vendor) => [vendor.id, vendor.business_name]));
     let queued = 0;
     for (const sale of sales ?? []) {
       if (!sale.customer_id || !sale.due_date) continue;
@@ -28,6 +33,10 @@ Deno.serve(async (request) => {
         .reduce((sum, payment) => sum + Number(payment.amount), 0);
       const balance = Math.max(0, Number(sale.total) - paid);
       if (!balance) continue;
+      const { count: sentCount } = await admin.from("notifications")
+        .select("id", { count: "exact", head: true }).eq("sale_id", sale.id)
+        .in("type", ["DEBT_DUE_SOON", "DEBT_DUE_TODAY", "DEBT_OVERDUE"]);
+      if ((sentCount ?? 0) >= 3) continue;
       const type =
         sale.due_date < today
           ? "DEBT_OVERDUE"
@@ -35,10 +44,11 @@ Deno.serve(async (request) => {
             ? "DEBT_DUE_TODAY"
             : "DEBT_DUE_SOON";
       const name = (sale.customers as { name?: string } | null)?.name ?? "Customer";
+      const vendorName = vendorNames.get(sale.user_id)?.trim() || "your shop";
       const message =
         type === "DEBT_OVERDUE"
-          ? `Hello ${name}, your VendorHub balance of KES ${balance.toLocaleString("en-KE")} is overdue.`
-          : `Hello ${name}, your VendorHub balance of KES ${balance.toLocaleString("en-KE")} is due ${type === "DEBT_DUE_TODAY" ? "today" : "tomorrow"}.`;
+          ? `Hello ${name}, your balance of KES ${balance.toLocaleString("en-KE")} with ${vendorName} is overdue.`
+          : `Hello ${name}, your balance of KES ${balance.toLocaleString("en-KE")} with ${vendorName} is due ${type === "DEBT_DUE_TODAY" ? "today" : "tomorrow"}.`;
       const { data: notice, error: insertError } = await admin
         .from("notifications")
         .insert({

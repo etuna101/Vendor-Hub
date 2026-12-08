@@ -1,4 +1,4 @@
-project_id = "xqjcvilgexoqkdhfpvfh"
+project_id = "ibivokyralgxxqkfdcpm"
 
 # The handler authenticates the caller itself with authenticatedUser(); platform
 # JWT verification is off so the browser CORS preflight is not rejected.
