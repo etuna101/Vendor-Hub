@@ -1,13 +1,28 @@
 import { supabase } from "@/integrations/supabase/client";
 import { getDB, enqueue, newLocalId } from "./db";
 
+// navigator.onLine can stay true when Wi-Fi is connected but the internet is
+// unreachable. Bound sale writes so they can fall back to the durable queue.
+const SALE_REQUEST_TIMEOUT_MS = 8_000;
+
+async function recordSaleRequest(args: Record<string, unknown>) {
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), SALE_REQUEST_TIMEOUT_MS);
+  try {
+    return await supabase.rpc("record_sale_bundle" as any, args as any)
+      .abortSignal(controller.signal);
+  } finally {
+    window.clearTimeout(timeout);
+  }
+}
+
 export function isOffline() {
   return typeof navigator !== "undefined" && !navigator.onLine;
 }
 
 function isNetworkFailure(error: unknown) {
   const value = error as { message?: string; name?: string };
-  return value?.name === "FetchError" || value?.name === "TypeError" || /network|fetch failed|failed to fetch|timeout|connection/i.test(value?.message ?? "");
+  return value?.name === "FetchError" || value?.name === "TypeError" || value?.name === "AbortError" || /network|fetch failed|failed to fetch|timeout|connection|abort/i.test(value?.message ?? "");
 }
 
 async function currentUserId(): Promise<string> {
@@ -81,7 +96,7 @@ export async function recordSaleOfflineFirst(input: {
 
   if (!isOffline()) {
     try {
-      const { data, error } = await supabase.rpc("record_sale_bundle" as any, {
+      const { data, error } = await recordSaleRequest({
         _items: [{ product_id: input.product_id, quantity: input.quantity }],
         _customer_id: input.customer_id, _is_credit: input.is_credit,
         _due_date: input.due_date || null, _override_reason: input.override_reason || null,
@@ -146,7 +161,7 @@ export async function recordSaleBundleOfflineFirst(input: {
   const requestId = newLocalId();
   if (!isOffline()) {
     try {
-      const { data, error } = await supabase.rpc("record_sale_bundle" as any, {
+      const { data, error } = await recordSaleRequest({
         _items: input.items.map(({ product_id, quantity }) => ({ product_id, quantity })),
         _customer_id: input.customer_id, _is_credit: input.is_credit,
         _due_date: input.due_date || null, _override_reason: input.override_reason || null,
