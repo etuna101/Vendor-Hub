@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { offlineList, recordSaleBundleOfflineFirst } from "@/lib/offline/actions";
 import { useOffline } from "@/lib/offline/OfflineProvider";
@@ -137,6 +137,7 @@ function NewSaleDialog({
   const [isCredit, setIsCredit] = useState(false);
   const [dueDate, setDueDate] = useState<string>("");
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const [newCustomer, setNewCustomer] = useState("");
   const [overrideReason, setOverrideReason] = useState("");
 
@@ -206,6 +207,9 @@ function NewSaleDialog({
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    // State updates render asynchronously; the ref closes the rapid double-tap
+    // window before a second submit can allocate a different request ID.
+    if (savingRef.current) return;
     if (cart.length === 0) return toast.error(lang === "en" ? "Add at least one product" : "Ongeza bidhaa angalau moja");
     if (product) return toast.error(lang === "en" ? "Add the selected product to the sale first" : "Ongeza bidhaa uliyochagua kwanza");
     const todayNairobi = new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
@@ -214,6 +218,7 @@ function NewSaleDialog({
     if (isCredit && !/^((?:\+?254|0)?[17]\d{8})$/.test(customerPhone.replace(/[\s()-]/g, ""))) return toast.error(lang === "en" ? "Enter a valid Kenyan phone number" : "Weka nambari sahihi ya simu ya Kenya");
     if (needsOverride && !overrideReason.trim()) return toast.error(lang === "en" ? "Enter a reason to override this credit rule" : "Eleza sababu ya kuvunja kanuni hii ya deni");
     if (!online && isCredit) return toast.error(lang === "en" ? "Connect to the internet to check this customer's credit limit" : "Unganisha intaneti kuangalia kikomo cha deni cha mteja");
+    savingRef.current = true;
     setSaving(true);
     try {
       const res = await recordSaleBundleOfflineFirst({
@@ -239,6 +244,7 @@ function NewSaleDialog({
     } catch (err: any) {
       toast.error(err?.message ?? "Failed");
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
